@@ -63,7 +63,6 @@ Jupyter notebooks for interactive teaching. Executed as tests via `make test`.
 - `part2_1_rag_basics` - RAG basics with LanceDB and Weave
 - `part2_2_eval_basics` - Retrieval and answer evaluation with Weave
 - `part3_1_eval` - Register the Advanced RAG dataset and evaluate `RagModel`
-- `partX_1_langgraph_basics` - LangGraph basics (parked, not in the current course flow)
 
 Notes on models: part1 / partX (pages, notebooks, `app/agent_loop.py`) use `gpt-5.6-luna`; part2 / part3 and `app/advanced_rag/` (answer, judge, vision extractor) use `gpt-6-luna`, with `text-embedding-3-small` for embeddings; the rerank uses the Decisions API (`client.decisions.create`, `gpt-6-luna` only, needs `openai>=3.26`), which is not available on Amazon Bedrock. With the Chat Completions API, GPT-5.6 / GPT-6 accept function tools only with `reasoning_effort="none"`.
 
