@@ -40,6 +40,7 @@ async def main() -> None:
     print("評価を開始します...")
 
     dataset = weave.ref(DEFAULT_DATASET_NAME).get()
+    # 禁止コンテンツも評価する場合は forbidden_content_judge を scorers に追加する。
     evaluation = weave.Evaluation(
         dataset=dataset,
         scorers=[

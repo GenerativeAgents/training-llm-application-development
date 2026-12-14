@@ -1,39 +1,77 @@
 import os
-from typing import Any
+from contextlib import nullcontext
 
+import weave
+from anthropic import AsyncAnthropic, AsyncAnthropicBedrock, omit
 from dotenv import load_dotenv
-from langchain.chat_models import init_chat_model
-from langchain_core.language_models import BaseChatModel
+from pydantic import BaseModel
+from weave.conversation import Message, Usage
 
 load_dotenv()
 
-# 既定では Amazon Bedrock の Claude を使う。ハンズオン環境では EC2 の IAM ロールで認証するので API キーは不要。
-# Bedrock に障害があるときのバックアップとして、.env に ANTHROPIC_API_KEY を書くと Anthropic API を直接使う。
-_USE_ANTHROPIC_API: bool = bool(os.environ.get("ANTHROPIC_API_KEY"))
-
 BEDROCK_MODEL = "jp.anthropic.claude-haiku-4-5-20251001-v1:0"
-BEDROCK_REGION: str = os.environ.get("AWS_REGION") or "ap-northeast-1"
 ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
 
-_THINKING_CONFIG: dict[str, Any] = {"type": "enabled", "budget_tokens": 10000}
-_THINKING_MAX_TOKENS = 16000
 
-
-def get_model(*, thinking: bool = False) -> BaseChatModel:
-    """Create a chat model instance, optionally with extended thinking enabled."""
-    kwargs: dict[str, Any]
-    if _USE_ANTHROPIC_API:
-        kwargs = {
-            "model": ANTHROPIC_MODEL,
-            "model_provider": "anthropic",
-        }
+async def ask_claude[Output: BaseModel](
+    *,
+    system: str,
+    prompt: str,
+    output_format: type[Output],
+    thinking: bool = False,
+) -> Output:
+    """Claude に問い合わせ、構造化した応答を返す。"""
+    client: AsyncAnthropic | AsyncAnthropicBedrock
+    if os.getenv("ANTHROPIC_API_KEY"):
+        client = AsyncAnthropic(max_retries=0)
+        model = ANTHROPIC_MODEL
+        provider = "anthropic"
     else:
-        kwargs = {
-            "model": BEDROCK_MODEL,
-            "model_provider": "anthropic_bedrock",
-            "region_name": BEDROCK_REGION,
-        }
-    if thinking:
-        kwargs["thinking"] = _THINKING_CONFIG
-        kwargs["max_tokens"] = _THINKING_MAX_TOKENS
-    return init_chat_model(**kwargs)  # type: ignore[no-any-return]
+        # ハンズオン環境では EC2 の IAM ロールで認証する。
+        client = AsyncAnthropicBedrock(
+            aws_region=os.getenv("AWS_REGION") or "ap-northeast-1",
+            max_retries=0,
+        )
+        model = BEDROCK_MODEL
+        provider = "aws.bedrock"
+
+    turn = weave.get_current_turn()
+    span = (
+        turn.start_llm(
+            model=model, provider_name=provider, system_instructions=[system]
+        )
+        if turn is not None
+        else nullcontext()
+    )
+    async with client:
+        with span as llm:
+            if llm is not None:
+                llm.set_attributes({"day3.step": output_format.__name__})
+                llm.record(input_messages=[Message(role="user", content=prompt)])
+            response = await client.messages.parse(
+                model=model,
+                max_tokens=16000 if thinking else 4096,
+                thinking={"type": "enabled", "budget_tokens": 10000}
+                if thinking
+                else omit,
+                system=system,
+                messages=[{"role": "user", "content": prompt}],
+                output_format=output_format,
+            )
+            result = response.parsed_output
+            if result is None:
+                raise ValueError(
+                    f"Claude の構造化出力がありません: {response.stop_reason}"
+                )
+            if llm is not None:
+                llm.record(
+                    output_messages=[
+                        Message(role="assistant", content=result.model_dump_json())
+                    ],
+                    usage=Usage(
+                        input_tokens=response.usage.input_tokens,
+                        output_tokens=response.usage.output_tokens,
+                    ),
+                    response_model=response.model,
+                )
+    return result

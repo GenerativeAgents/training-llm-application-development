@@ -126,7 +126,7 @@ flowchart LR
 
   subgraph LLMアプリ
     FastAPI[FastAPI]
-    LG[LangGraph]
+    Workflow[Pythonワークフロー]
   end
 
   LLM[LLM API]
@@ -135,8 +135,8 @@ flowchart LR
   Staff --> Pages
   Pages <--> DB
   Pages --> FastAPI
-  FastAPI --> LG
-  LG --> LLM
+  FastAPI --> Workflow
+  Workflow --> LLM
 ```
 
 ※ Next.jsの`after`機能により、お客様へのレスポンス後にFastAPIを呼び出し、結果をDBに保存
@@ -146,7 +146,7 @@ flowchart LR
 | レイヤー | 技術 |
 |---------|------|
 | 既存Webアプリ | Next.js (App Router), SQLite |
-| LLMアプリ | FastAPI, LangChain/LangGraph |
+| LLMアプリ | FastAPI, Anthropic Python SDK |
 | LLM | Anthropic Claude（Amazon Bedrock 経由。障害時は Anthropic API を直接利用） |
 | LLMOps | W&B Weave |
 
@@ -332,7 +332,7 @@ flowchart TD
   "classification_confidence": 0.92,
   "quality_alert": false,
   "edit_distance": null,
-  "weave_call_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "trace_id": "0123456789abcdef0123456789abcdef",
   "created_at": "2024-01-15T10:30:00Z",
   "updated_at": "2024-01-15T10:30:05Z",
   "sent_at": null
@@ -441,7 +441,7 @@ AI回答生成を行う。Next.jsの`after`から呼び出される。
       "politeness_reason": ""
     }
   },
-  "weave_call_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+  "trace_id": "0123456789abcdef0123456789abcdef"
 }
 ```
 
@@ -449,13 +449,13 @@ AI回答生成を行う。Next.jsの`after`から呼び出される。
 
 #### POST /api/feedback
 
-送信時にAI回答と最終回答の編集距離・トピック修正有無を算出し、Weaveのトレース（call）にフィードバックとして記録する。
+送信時にAI回答と最終回答の編集距離・トピック修正有無を算出し、`trace_id` で指定したWeaveのターンにフィードバックとして記録する。
 
 **リクエスト**
 
 ```json
 {
-  "weave_call_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "trace_id": "0123456789abcdef0123456789abcdef",
   "ai_body": "AIが生成した回答本文",
   "final_body": "担当者が編集した最終回答本文",
   "original_topic": "product",
@@ -493,7 +493,7 @@ AI回答生成を行う。Next.jsの`after`から呼び出される。
 | classification_confidence | number | トピック分類の確信度（0.0〜1.0） |
 | quality_alert | boolean | 品質アラート（丁寧さNG） |
 | edit_distance | number | AI生成回答と最終送信回答の編集距離（0.0〜1.0） |
-| weave_call_id | string | Weaveのcall ID（フィードバック紐付け用） |
+| trace_id | string | OpenTelemetryのトレースID（フィードバック紐付け用） |
 | created_at | datetime | 作成日時 |
 | updated_at | datetime | 更新日時 |
 | sent_at | datetime | 送信日時 |
@@ -659,10 +659,10 @@ confidenceは分類の確信度を0.0〜1.0で表してください。
 ├── llm-app/                       # LLMアプリ (FastAPI)
 │   ├── app/
 │   │   ├── main.py                # FastAPIエンドポイント（/api/health, /api/generate, /api/feedback）
-│   │   ├── llm.py                 # LLMモデル設定（get_model）
+│   │   ├── llm.py                 # Anthropic SDK呼び出し（ask_claude）
 │   │   └── generate/
-│   │       ├── graph.py           # LangGraphワークフロー定義
-│   │       ├── types.py           # GraphState, InputState 型定義
+│   │       ├── workflow.py        # Pythonワークフロー
+│   │       ├── types.py           # ワークフロー結果の型定義
 │   │       └── nodes/
 │   │           ├── classify_topic.py      # トピック分類
 │   │           ├── generate_response.py   # 回答生成
@@ -751,10 +751,10 @@ npm run dev
 
 ### 10.1 トレース設計
 
-以下の単位でトレースを記録：
+OpenTelemetry形式でWeaveに送り、Agents画面で以下の処理を確認する。
 
-- お問い合わせ受付〜回答生成の一連のフロー
-- 各LLM呼び出し（分類、生成、品質チェック）
+- 問い合わせから返信案と品質チェック結果が揃うまでを1ターンとして記録する。
+- 分類・返信案生成・品質チェックのClaude呼び出しを、ターンの下に記録する。
 
 ### 10.2 リリース前の評価
 

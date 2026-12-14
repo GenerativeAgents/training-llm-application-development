@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-AI-assisted customer inquiry management system (お問い合わせ対応) built with Next.js 16 + React 19. Customers submit inquiries via a public form; an LLM service (FastAPI+LangGraph) generates draft responses asynchronously; staff review, edit, and send responses via an admin dashboard. All UI text is in Japanese.
+AI-assisted customer inquiry management system (お問い合わせ対応) built with Next.js 16 + React 19. Customers submit inquiries via a public form. A FastAPI service uses the Anthropic Python SDK to generate draft responses asynchronously. Staff review, edit, and send responses via an admin dashboard. All UI text is in Japanese.
 
 ## Commands
 
@@ -40,17 +40,17 @@ The Next.js app connects to FastAPI via `LLM_API_URL` env var (defaults to `http
 ### Two services
 
 - **web/** — Next.js 16 App Router: public contact form (top page `/`), admin dashboard (`/admin`), 7 API routes under `src/app/api/`, SQLite database via better-sqlite3 (WAL mode, auto-creates at `web/data/inquiries.db`)
-- **llm-app/** — FastAPI + LangGraph: `POST /api/generate` runs the AI workflow
+- **llm-app/** — FastAPI + Anthropic Python SDK. `POST /api/generate` runs the Python workflow.
 
 ### Key files
 
 - `web/src/lib/db.ts` — Database singleton, schema initialization, all CRUD operations; defines TypeScript types (`Inquiry`, `InquiryStatus`, `InquiryTopic`, `QualityScores`, `AIResponse`)
-- `web/src/lib/llm.ts` — Calls FastAPI backend with 60s timeout; quality alert = politeness NG
+- `web/src/lib/llm.ts` — Calls FastAPI with a 180s timeout. A politeness rating of NG sets the quality alert.
 - `web/src/app/api/inquiries/route.ts` — Uses Next.js 16 `after()` to trigger AI generation in background after returning immediate 200 to customer
-- `llm-app/app/generate/graph.py` — LangGraph state machine definition and `GraphState` TypedDict
-- `llm-app/app/llm.py` — `get_model()`: Bedrock vs Anthropic API selection (by presence of `ANTHROPIC_API_KEY`) and extended-thinking options
+- `llm-app/app/generate/workflow.py` — Python workflow shared by FastAPI and the evaluation runner.
+- `llm-app/app/llm.py` — `ask_claude()` selects Bedrock or the direct Anthropic API and parses responses into Pydantic models.
 
-### LangGraph workflow (llm-app/)
+### Python workflow (llm-app/)
 
 3-node pipeline with conditional routing (`llm-app/app/generate/nodes/`):
 
@@ -62,6 +62,8 @@ classify_topic → [spam?] → END
 - `classify_topic.py` — Claude classifies inquiry into product/development/other/spam with confidence score
 - `generate_response.py` — Claude generates draft response (skipped for spam)
 - `quality_check.py` — Claude evaluates politeness (OK/NG; skipped for spam)
+
+Weave sends each workflow run and its Claude calls as OpenTelemetry spans. Open the Agents view to inspect a run. The Web app stores its `trace_id` to attach feedback from the final response to the same turn.
 
 ### Inquiry lifecycle
 

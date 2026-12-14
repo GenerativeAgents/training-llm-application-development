@@ -1,10 +1,12 @@
 import weave
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from opentelemetry.trace import format_trace_id, get_current_span
 from pydantic import BaseModel
+from weave.conversation import Message
 
-from app.generate.graph import graph
 from app.generate.types import QualityJudgment, TopicType
+from app.generate.workflow import run_workflow
 from app.weave_init import init_weave
 
 load_dotenv()
@@ -42,41 +44,41 @@ class GenerateResponse(BaseModel):
     topic: TopicType
     classification_confidence: float
     generated_draft: GeneratedDraft | None
-    weave_call_id: str | None
+    trace_id: str | None
 
 
 @app.post("/api/generate")
-@weave.op()
 async def generate(req: GenerateRequest) -> GenerateResponse:
-    call = weave.require_current_call()
-    weave_call_id = str(call.id)
-
-    result = await graph.ainvoke(
-        {
-            "customer_name": req.customer_name,
-            "company_name": req.company_name,
-            "content": req.content,
-        },
-    )
-
-    topic = result["topic"]
-    classification_confidence = result["classification_confidence"]
-
-    if topic == "spam":
-        generated_draft = None
-    else:
-        generated_draft = GeneratedDraft(
-            subject=result["response_subject"],
-            body=result["response_body"],
-            quality_scores=QualityScores(
-                politeness=result["politeness"],
-                politeness_reason=result["politeness_reason"],
-            ),
+    with (
+        weave.start_conversation(agent_name="inquiry-response-app") as conversation,
+        conversation.start_turn(user_message=req.content) as turn,
+    ):
+        context = get_current_span().get_span_context()
+        trace_id = format_trace_id(context.trace_id) if context.trace_flags.sampled else None
+        result = await run_workflow(
+            customer_name=req.customer_name,
+            company_name=req.company_name,
+            content=req.content,
         )
 
-    return GenerateResponse(
-        topic=topic,
-        classification_confidence=classification_confidence,
-        generated_draft=generated_draft,
-        weave_call_id=weave_call_id,
-    )
+        topic = result["topic"]
+        generated_draft = None
+        if topic != "spam":
+            generated_draft = GeneratedDraft(
+                subject=result["response_subject"],
+                body=result["response_body"],
+                quality_scores=QualityScores(
+                    politeness=result["politeness"],
+                    politeness_reason=result["politeness_reason"],
+                ),
+            )
+            turn.record(output_messages=[
+                Message(role="assistant", content=generated_draft.body)
+            ])
+
+        return GenerateResponse(
+            topic=topic,
+            classification_confidence=result["classification_confidence"],
+            generated_draft=generated_draft,
+            trace_id=trace_id,
+        )
