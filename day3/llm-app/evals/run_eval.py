@@ -18,6 +18,8 @@ from app.weave_init import init_weave
 from evals.evaluators.classification_accuracy import classification_accuracy
 from evals.evaluators.politeness_judge import politeness_judge
 
+# from evals.evaluators.forbidden_content_judge import forbidden_content_judge
+
 load_dotenv()
 weave_client = init_weave()
 
