@@ -1,11 +1,13 @@
 import weave
 from dotenv import load_dotenv
 from fastapi import FastAPI
-from openevals.string.levenshtein import levenshtein_distance
+from opentelemetry.trace import format_trace_id, get_current_span
 from pydantic import BaseModel
+from rapidfuzz.distance import Levenshtein
+from weave.conversation import Message
 
-from app.generate.graph import graph
 from app.generate.types import QualityJudgment, TopicType
+from app.generate.workflow import run_workflow
 from app.weave_init import init_weave
 
 load_dotenv()
@@ -43,48 +45,52 @@ class GenerateResponse(BaseModel):
     topic: TopicType
     classification_confidence: float
     generated_draft: GeneratedDraft | None
-    weave_call_id: str | None
+    trace_id: str | None
 
 
 @app.post("/api/generate")
-@weave.op()
 async def generate(req: GenerateRequest) -> GenerateResponse:
-    call = weave.require_current_call()
-    weave_call_id = str(call.id)
-
-    result = await graph.ainvoke(
-        {
-            "customer_name": req.customer_name,
-            "company_name": req.company_name,
-            "content": req.content,
-        },
-    )
-
-    topic = result["topic"]
-    classification_confidence = result["classification_confidence"]
-
-    if topic == "spam":
-        generated_draft = None
-    else:
-        generated_draft = GeneratedDraft(
-            subject=result["response_subject"],
-            body=result["response_body"],
-            quality_scores=QualityScores(
-                politeness=result["politeness"],
-                politeness_reason=result["politeness_reason"],
-            ),
+    with (
+        weave.start_conversation(agent_name="inquiry-response-app") as conversation,
+        conversation.start_turn(user_message=req.content) as turn,
+    ):
+        context = get_current_span().get_span_context()
+        trace_id = (
+            format_trace_id(context.trace_id) if context.trace_flags.sampled else None
+        )
+        result = await run_workflow(
+            customer_name=req.customer_name,
+            company_name=req.company_name,
+            content=req.content,
         )
 
-    return GenerateResponse(
-        topic=topic,
-        classification_confidence=classification_confidence,
-        generated_draft=generated_draft,
-        weave_call_id=weave_call_id,
-    )
+        topic = result["topic"]
+        generated_draft = None
+        if topic != "spam":
+            generated_draft = GeneratedDraft(
+                subject=result["response_subject"],
+                body=result["response_body"],
+                quality_scores=QualityScores(
+                    politeness=result["politeness"],
+                    politeness_reason=result["politeness_reason"],
+                ),
+            )
+            turn.record(
+                output_messages=[
+                    Message(role="assistant", content=generated_draft.body)
+                ]
+            )
+
+        return GenerateResponse(
+            topic=topic,
+            classification_confidence=result["classification_confidence"],
+            generated_draft=generated_draft,
+            trace_id=trace_id,
+        )
 
 
 class FeedbackRequest(BaseModel):
-    weave_call_id: str
+    trace_id: str
     ai_body: str
     final_body: str
     original_topic: str
@@ -97,17 +103,16 @@ class FeedbackResponse(BaseModel):
 
 
 @app.post("/api/feedback")
-async def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
-    call = weave_client.get_call(req.weave_call_id)
+def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
+    feedback = weave_client.get_agent_turn_feedback(req.trace_id)
 
     # operator_edited_topic: 編集なし (AI正解)=1.0、編集あり=0.0
     edited = req.original_topic != req.current_topic
     topic_score = 0.0 if edited else 1.0
-    call.feedback.add("operator_edited_topic", {"value": topic_score})
+    feedback.add("operator_edited_topic", {"value": topic_score})
 
-    # openevals で edit_distance を算出 (1.0=完全一致、0.0=完全不一致)
-    result = levenshtein_distance(outputs=req.final_body, reference_outputs=req.ai_body)
-    edit_score = result["score"]
-    call.feedback.add("edit_distance", {"value": edit_score})
+    # 正規化したレーベンシュタイン類似度 (1.0=完全一致、0.0=完全不一致)
+    edit_score = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
+    feedback.add("edit_distance", {"value": edit_score})
 
     return FeedbackResponse(operator_edited_topic=edited, edit_distance=edit_score)

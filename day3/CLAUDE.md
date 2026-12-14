@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-AI-assisted customer inquiry management system (お問い合わせ対応) built with Next.js 16 + React 19. Customers submit inquiries via a public form; an LLM service (FastAPI+LangGraph) generates draft responses asynchronously; staff review, edit, and send responses via an admin dashboard. All UI text is in Japanese.
+AI-assisted customer inquiry management system (お問い合わせ対応) built with Next.js 16 + React 19. Customers submit inquiries via a public form. A FastAPI service uses the Anthropic Python SDK to generate draft responses asynchronously. Staff review, edit, and send responses via an admin dashboard. All UI text is in Japanese.
 
 ## Commands
 
@@ -40,17 +40,17 @@ The Next.js app connects to FastAPI via `LLM_API_URL` env var (defaults to `http
 ### Two services
 
 - **web/** — Next.js 16 App Router: public contact form (top page `/`), admin dashboard (`/admin`), 7 API routes under `src/app/api/`, SQLite database via better-sqlite3 (WAL mode, auto-creates at `web/data/inquiries.db`)
-- **llm-app/** — FastAPI + LangGraph: `POST /api/generate` runs the AI workflow
+- **llm-app/** — FastAPI + Anthropic Python SDK. `POST /api/generate` runs the Python workflow.
 
 ### Key files
 
 - `web/src/lib/db.ts` — Database singleton, schema initialization, all CRUD operations; defines TypeScript types (`Inquiry`, `InquiryStatus`, `InquiryTopic`, `QualityScores`, `AIResponse`)
-- `web/src/lib/llm.ts` — Calls FastAPI backend with 60s timeout; quality alert = politeness NG
+- `web/src/lib/llm.ts` — Calls FastAPI with a 180s timeout. A politeness rating of NG sets the quality alert.
 - `web/src/app/api/inquiries/route.ts` — Uses Next.js 16 `after()` to trigger AI generation in background after returning immediate 200 to customer
-- `llm-app/app/generate/graph.py` — LangGraph state machine definition and `GraphState` TypedDict
-- `llm-app/app/llm.py` — `get_model()`: Bedrock vs Anthropic API selection (by presence of `ANTHROPIC_API_KEY`) and extended-thinking options
+- `llm-app/app/generate/workflow.py` — Python workflow shared by FastAPI and the evaluation runner.
+- `llm-app/app/llm.py` — `ask_claude()` selects Bedrock or the direct Anthropic API and parses responses into Pydantic models.
 
-### LangGraph workflow (llm-app/)
+### Python workflow (llm-app/)
 
 3-node pipeline with conditional routing (`llm-app/app/generate/nodes/`):
 
@@ -62,6 +62,8 @@ classify_topic → [spam?] → END
 - `classify_topic.py` — Claude classifies inquiry into product/development/other/spam with confidence score
 - `generate_response.py` — Claude generates draft response (skipped for spam)
 - `quality_check.py` — Claude evaluates politeness (OK/NG; skipped for spam)
+
+Weave sends each workflow run and its Claude calls as OpenTelemetry spans. Open the Agents view to inspect a run. The Web app stores its `trace_id` to attach feedback from the final response to the same turn.
 
 ### Inquiry lifecycle
 
@@ -96,7 +98,7 @@ TypeScript path alias `@/*` maps to `web/src/*` (configured in tsconfig.json).
 
 - このリポジトリは研修・ハンズオン教材であり、本番運用ではない。DB (`web/data/inquiries.db`) は消して再シードする選択を躊躇なく取ってよい。後方互換シム、ALTER TABLE による既存DBマイグレーション、廃止フィールドのエイリアスなどは書かない。スキーマ変更は `web/src/lib/db.ts` の `initSchema` を直接書き換えて再シードで対応する。
 - 永続化したい知見・ルールはこの `CLAUDE.md` に追記する方針(memory システムは使わない)。
-- code-server などで `/absproxy/3000` 配下にホストする場合は `web/.env` を作成し、`NEXT_PUBLIC_BASE_PATH=/absproxy/3000` と必要に応じて `ALLOWED_DEV_ORIGINS=*.cloudfront.net` を設定する(`web/.env.example` 参照)。ローカル開発時は `.env` を作らない。`.env*` は gitignored で、サンプルの `.env.example` のみコミット対象。
+- Day 3 のハンズオンでは `NEXT_PUBLIC_BASE_PATH` の設定は不要。Webの設定を変更する場合は `web/.env.example` を参照する。`.env*` のうちコミット対象はサンプルの `.env.example` のみ。
 - 依存パッケージはサプライチェーン攻撃対策として **公開から 2 週間未満のバージョンを解決対象から除外** している(`llm-app/pyproject.toml` の `[tool.uv] exclude-newer = "2 weeks"`、`web/.npmrc` の `min-release-age=14`)。更新するときは `llm-app/` で `uv lock --upgrade` → `uv sync`、`web/` で `rm package-lock.json && npm install` を実行し、解決された版に `pyproject.toml` / `package.json` を `==` / 完全一致でピン留めし直す。`npm audit` に残る指摘が最新版で直っていても、公開 2 週間を過ぎるまでは取り込まれない。
 - `better-sqlite3` は 12 系に留めている。13 系は同梱の prebuilt バイナリを使う設計だが、npm がロックファイル経由のインストールで `node-gyp rebuild` を起動してしまい(npm/cli#9837、WiseLibs/better-sqlite3#1516)、ビルドツールのない環境で `npm ci` が失敗する。両 issue が解決してから上げる。
 - client-side fetch でアプリ内 API を叩く際は `web/src/lib/api-path.ts` の `apiPath()` を必ず経由する(basePath プレフィックスを自動付与)。`<Link>` や `useRouter` は Next.js が自動処理するので不要。サーバー側から FastAPI を叩く `LLM_API_URL` 経由の fetch には不要。

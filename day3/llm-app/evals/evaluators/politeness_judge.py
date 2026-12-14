@@ -1,10 +1,9 @@
 from typing import Any, Literal
 
 import weave
-from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.llm import get_model
+from app.llm import ask_claude
 
 _SYSTEM_PROMPT_TEMPLATE = """\
 あなたはビジネス日本語の品質を評価する専門家です。
@@ -45,23 +44,23 @@ class PolitenessJudgeResult(BaseModel):
 
 
 @weave.op()
-def politeness_judge(output: dict[str, Any], content: str) -> dict[str, Any]:
+async def politeness_judge(output: dict[str, Any], content: str) -> dict[str, Any]:
     """回答メールの敬語・丁寧さを LLM で評価する。"""
     if "response_body" not in output:
-        return {"key": "politeness_judge", "score": None, "comment": "skip: no response_body"}
+        return {
+            "key": "politeness_judge",
+            "score": None,
+            "comment": "skip: no response_body",
+        }
 
-    model = get_model(thinking=True)
-    model_with_structure = model.with_structured_output(PolitenessJudgeResult)
-
-    user_content = _USER_PROMPT_TEMPLATE.format(
-        content=content,
-        response_body=output["response_body"],
+    result = await ask_claude(
+        system_prompt=_SYSTEM_PROMPT_TEMPLATE,
+        user_prompt=_USER_PROMPT_TEMPLATE.format(
+            content=content, response_body=output["response_body"]
+        ),
+        output_format=PolitenessJudgeResult,
+        thinking=True,
     )
-    messages = [
-        SystemMessage(content=_SYSTEM_PROMPT_TEMPLATE),
-        HumanMessage(content=user_content),
-    ]
-    result: PolitenessJudgeResult = model_with_structure.invoke(messages)  # type: ignore[assignment]
 
     score = 1 if result.judgment == "OK" else 0
     return {"key": "politeness_judge", "score": score, "comment": result.reason}

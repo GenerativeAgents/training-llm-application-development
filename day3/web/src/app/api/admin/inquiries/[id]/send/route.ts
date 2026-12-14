@@ -18,18 +18,21 @@ export const POST = (request: Request, context: { params: Promise<{ id: string }
     let editDistance: number | null = null;
     let operatorEditedTopic: boolean = inquiry.topic !== inquiry.original_topic;
 
-    if (inquiry.weave_call_id && inquiry.original_topic && inquiry.topic) {
+    if (inquiry.trace_id && inquiry.original_topic && inquiry.topic) {
       const fbRes = await fetch(`${LLM_API_URL}/api/feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          weave_call_id: inquiry.weave_call_id,
+          trace_id: inquiry.trace_id,
           ai_body: inquiry.generated_draft?.body ?? "",
           final_body: responseBody,
           original_topic: inquiry.original_topic,
           current_topic: inquiry.topic,
         }),
       });
+      if (!fbRes.ok) {
+        throw new Error(`Feedback API error: ${fbRes.status}`);
+      }
       const fbData = await fbRes.json();
       editDistance = fbData.edit_distance;
       operatorEditedTopic = fbData.operator_edited_topic ?? operatorEditedTopic;
