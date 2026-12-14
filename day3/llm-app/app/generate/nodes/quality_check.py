@@ -33,8 +33,8 @@ class QualityCheckResult(BaseModel):
 async def quality_check(draft: GeneratedResponse) -> QualityCheckResult:
     """生成された回答の品質チェックを行う。"""
     return await ask_claude(
-        system=_SYSTEM_PROMPT_TEMPLATE,
-        prompt=_USER_PROMPT_TEMPLATE.format(
+        system_prompt=_SYSTEM_PROMPT_TEMPLATE,
+        user_prompt=_USER_PROMPT_TEMPLATE.format(
             response_subject=draft.response_subject,
             response_body=draft.response_body,
         ),

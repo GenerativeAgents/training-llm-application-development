@@ -28,7 +28,7 @@ class TopicClassification(BaseModel):
 async def classify_topic(content: str) -> TopicClassification:
     """問い合わせ内容をトピック分類する。"""
     return await ask_claude(
-        system=_SYSTEM_PROMPT_TEMPLATE,
-        prompt=_USER_PROMPT_TEMPLATE.format(content=content),
+        system_prompt=_SYSTEM_PROMPT_TEMPLATE,
+        user_prompt=_USER_PROMPT_TEMPLATE.format(content=content),
         output_format=TopicClassification,
     )

@@ -64,8 +64,8 @@ async def generate_response(
 ) -> GeneratedResponse:
     """問い合わせ内容に基づいて回答メールを生成する。"""
     return await ask_claude(
-        system=_SYSTEM_PROMPT_TEMPLATE,
-        prompt=_USER_PROMPT_TEMPLATE.format(
+        system_prompt=_SYSTEM_PROMPT_TEMPLATE,
+        user_prompt=_USER_PROMPT_TEMPLATE.format(
             topic=topic,
             customer_name=customer_name,
             company_name=company_name or "（なし）",
