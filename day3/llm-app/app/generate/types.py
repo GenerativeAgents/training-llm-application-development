@@ -1,27 +1,14 @@
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 TopicType = Literal["development", "product", "other", "spam"]
 QualityJudgment = Literal["OK", "NG"]
 
 
-class InputState(TypedDict):
-    # 入力
-    customer_name: str
-    company_name: str | None
-    content: str
-
-
-class GraphState(TypedDict, total=False):
-    # 入力
-    customer_name: str
-    company_name: str | None
-    content: str
-    # classify_topic 出力
+class WorkflowResult(TypedDict):
     topic: TopicType
     classification_confidence: float
-    # generate_response 出力
-    response_subject: str
-    response_body: str
-    # quality_check 出力
-    politeness: QualityJudgment
-    politeness_reason: str
+    # スパムの場合は返信案と品質チェックの結果がない。
+    response_subject: NotRequired[str]
+    response_body: NotRequired[str]
+    politeness: NotRequired[QualityJudgment]
+    politeness_reason: NotRequired[str]

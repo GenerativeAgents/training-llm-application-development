@@ -5,17 +5,15 @@ Usage:
 """
 
 import asyncio
-from typing import Any
 
 import weave
 from dotenv import load_dotenv
 
-from app.generate.graph import graph
+from app.generate.types import WorkflowResult
+from app.generate.workflow import run_workflow
 from app.weave_init import init_weave
 from evals.evaluators.classification_accuracy import classification_accuracy
 from evals.evaluators.politeness_judge import politeness_judge
-
-# from evals.evaluators.forbidden_content_judge import forbidden_content_judge
 
 load_dotenv()
 init_weave()
@@ -28,16 +26,13 @@ async def target(
     customer_name: str,
     content: str,
     company_name: str | None = None,
-) -> dict[str, Any]:
-    """LangGraph ワークフローを実行するターゲット関数."""
-    result: dict[str, Any] = await graph.ainvoke(
-        {
-            "content": content,
-            "customer_name": customer_name,
-            "company_name": company_name,
-        }
+) -> WorkflowResult:
+    """問い合わせ対応ワークフローを評価する。"""
+    return await run_workflow(
+        content=content,
+        customer_name=customer_name,
+        company_name=company_name,
     )
-    return result
 
 
 async def main() -> None:
@@ -50,7 +45,6 @@ async def main() -> None:
         scorers=[
             classification_accuracy,
             politeness_judge,
-            # forbidden_content_judge,
         ],
     )
 

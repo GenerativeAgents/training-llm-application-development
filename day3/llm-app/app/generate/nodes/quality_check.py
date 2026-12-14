@@ -1,8 +1,8 @@
-from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.generate.types import GraphState, QualityJudgment
-from app.llm import get_model
+from app.generate.nodes.generate_response import GeneratedResponse
+from app.generate.types import QualityJudgment
+from app.llm import ask_claude
 
 _SYSTEM_PROMPT_TEMPLATE = """\
 あなたはカスタマーサポートの品質チェックAIです。
@@ -27,27 +27,17 @@ class QualityCheckResult(BaseModel):
     """品質チェック結果"""
 
     politeness: QualityJudgment = Field(description="丁寧さの判定")
-    politeness_reason: str = Field(
-        description="丁寧さの判定理由"
-    )
+    politeness_reason: str = Field(description="丁寧さの判定理由")
 
 
-async def quality_check(state: GraphState) -> GraphState:
+async def quality_check(draft: GeneratedResponse) -> QualityCheckResult:
     """生成された回答の品質チェックを行う。"""
-    model = get_model(thinking=True)
-    model_with_structure = model.with_structured_output(QualityCheckResult, method="json_schema")
-
-    user_content = _USER_PROMPT_TEMPLATE.format(
-        response_subject=state.get("response_subject", ""),
-        response_body=state.get("response_body", ""),
+    return await ask_claude(
+        system=_SYSTEM_PROMPT_TEMPLATE,
+        prompt=_USER_PROMPT_TEMPLATE.format(
+            response_subject=draft.response_subject,
+            response_body=draft.response_body,
+        ),
+        output_format=QualityCheckResult,
+        thinking=True,
     )
-    messages = [
-        SystemMessage(content=_SYSTEM_PROMPT_TEMPLATE),
-        HumanMessage(content=user_content),
-    ]
-    result: QualityCheckResult = await model_with_structure.ainvoke(messages)  # type: ignore[assignment]
-
-    return {
-        "politeness": result.politeness,
-        "politeness_reason": result.politeness_reason,
-    }

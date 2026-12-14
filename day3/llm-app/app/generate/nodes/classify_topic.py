@@ -1,8 +1,7 @@
-from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.generate.types import GraphState, TopicType
-from app.llm import get_model
+from app.generate.types import TopicType
+from app.llm import ask_claude
 
 _SYSTEM_PROMPT_TEMPLATE = """\
 あなたはカスタマーサポートのトピック分類AIです。
@@ -26,19 +25,10 @@ class TopicClassification(BaseModel):
     confidence: float = Field(description="分類の確信度 (0.0-1.0)", ge=0.0, le=1.0)
 
 
-async def classify_topic(state: GraphState) -> GraphState:
+async def classify_topic(content: str) -> TopicClassification:
     """問い合わせ内容をトピック分類する。"""
-    model = get_model()
-    model_with_structure = model.with_structured_output(TopicClassification, method="json_schema")
-
-    user_content = _USER_PROMPT_TEMPLATE.format(content=state["content"])
-    messages = [
-        SystemMessage(content=_SYSTEM_PROMPT_TEMPLATE),
-        HumanMessage(content=user_content),
-    ]
-    result: TopicClassification = await model_with_structure.ainvoke(messages)  # type: ignore[assignment]
-
-    return {
-        "topic": result.topic,
-        "classification_confidence": result.confidence,
-    }
+    return await ask_claude(
+        system=_SYSTEM_PROMPT_TEMPLATE,
+        prompt=_USER_PROMPT_TEMPLATE.format(content=content),
+        output_format=TopicClassification,
+    )

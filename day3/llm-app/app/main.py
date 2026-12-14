@@ -1,11 +1,11 @@
 import weave
 from dotenv import load_dotenv
 from fastapi import FastAPI
-from openevals.string.levenshtein import levenshtein_distance
 from pydantic import BaseModel
+from rapidfuzz.distance import Levenshtein
 
-from app.generate.graph import graph
 from app.generate.types import QualityJudgment, TopicType
+from app.generate.workflow import run_workflow
 from app.weave_init import init_weave
 
 load_dotenv()
@@ -52,12 +52,10 @@ async def generate(req: GenerateRequest) -> GenerateResponse:
     call = weave.require_current_call()
     weave_call_id = str(call.id)
 
-    result = await graph.ainvoke(
-        {
-            "customer_name": req.customer_name,
-            "company_name": req.company_name,
-            "content": req.content,
-        },
+    result = await run_workflow(
+        customer_name=req.customer_name,
+        company_name=req.company_name,
+        content=req.content,
     )
 
     topic = result["topic"]
@@ -105,9 +103,8 @@ async def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
     topic_score = 0.0 if edited else 1.0
     call.feedback.add("operator_edited_topic", {"value": topic_score})
 
-    # openevals で edit_distance を算出 (1.0=完全一致、0.0=完全不一致)
-    result = levenshtein_distance(outputs=req.final_body, reference_outputs=req.ai_body)
-    edit_score = result["score"]
+    # 正規化したレーベンシュタイン類似度 (1.0=完全一致、0.0=完全不一致)
+    edit_score = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
     call.feedback.add("edit_distance", {"value": edit_score})
 
     return FeedbackResponse(operator_edited_topic=edited, edit_distance=edit_score)
