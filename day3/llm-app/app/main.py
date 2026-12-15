@@ -1,8 +1,6 @@
-import logging
-
 import weave
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from opentelemetry.trace import format_trace_id, get_current_span
 from pydantic import BaseModel, Field
 from rapidfuzz.distance import Levenshtein
@@ -108,16 +106,15 @@ class FeedbackResponse(BaseModel):
 
 @app.post("/api/feedback")
 def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
-    if req.trace_id == "0" * 32:
-        raise HTTPException(422, "無効なトレースIDです")
+    # トピックの修正なしは1.0、修正ありは0.0として記録する。
+    operator_edited_topic = req.original_topic != req.current_topic
 
-    turn = AgentTurnRef(weave_client.entity, weave_client.project, req.trace_id)
-    edited = req.original_topic != req.current_topic
-    topic_score = 0.0 if edited else 1.0
-    edit_score = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
+    # 正規化したレーベンシュタイン類似度 (1.0=完全一致、0.0=完全不一致)
+    edit_distance = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
 
     # 担当者の送信操作から算出した2指標を、回答を生成した Turn にまとめて記録する。
-    feedback = weave_client.server.feedback_create(
+    turn = AgentTurnRef(weave_client.entity, weave_client.project, req.trace_id)
+    weave_client.server.feedback_create(
         FeedbackCreateReq(
             project_id=weave_client.project_id,
             weave_ref=turn.uri,
@@ -126,12 +123,13 @@ def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
             payload={},
             scorer_tags=["implicit-feedback"],
             scorer_ratings={
-                "operator_edited_topic": topic_score,
-                "edit_distance": edit_score,
+                "operator_edited_topic": 0.0 if operator_edited_topic else 1.0,
+                "edit_distance": edit_distance,
             },
             span_trace_id=req.trace_id,
         )
     )
-    logging.getLogger("uvicorn.error").info("Weave feedback ID: %s", feedback.id)
     weave_client.flush()
-    return FeedbackResponse(operator_edited_topic=edited, edit_distance=edit_score)
+    return FeedbackResponse(
+        operator_edited_topic=operator_edited_topic, edit_distance=edit_distance
+    )
