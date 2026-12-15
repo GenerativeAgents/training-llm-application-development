@@ -798,8 +798,8 @@ OpenTelemetry形式でWeaveに送り、Agents画面で以下の処理を確認�
 
 | Weave の指標 | API レスポンスとの対応 |
 |---|---|
-| `topic_unchanged` | `operator_edited_topic` が false なら 1.0、true なら 0.0 |
-| `body_similarity` | `edit_distance` と同じ値。本文が完全に一致すると 1.0 |
+| `operator_edited_topic` | API の値が false なら 1.0、true なら 0.0 |
+| `edit_distance` | API と同じ値。本文が完全に一致すると 1.0 |
 
 回答生成時に取得した `trace_id` から直接 Turn を指定する。保存前に Weave への反映を待ったり、Turn の存在を確認したりする処理は省略している。
 

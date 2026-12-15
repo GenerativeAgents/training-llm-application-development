@@ -113,7 +113,8 @@ def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
 
     turn = AgentTurnRef(weave_client.entity, weave_client.project, req.trace_id)
     edited = req.original_topic != req.current_topic
-    similarity = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
+    topic_score = 0.0 if edited else 1.0
+    edit_score = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
 
     # 担当者の送信操作から算出した2指標を、回答を生成した Turn にまとめて記録する。
     feedback = weave_client.server.feedback_create(
@@ -125,12 +126,12 @@ def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
             payload={},
             scorer_tags=["operator-reviewed"],
             scorer_ratings={
-                "topic_unchanged": 0.0 if edited else 1.0,
-                "body_similarity": similarity,
+                "operator_edited_topic": topic_score,
+                "edit_distance": edit_score,
             },
             span_trace_id=req.trace_id,
         )
     )
     logging.getLogger("uvicorn.error").info("Weave feedback ID: %s", feedback.id)
     weave_client.flush()
-    return FeedbackResponse(operator_edited_topic=edited, edit_distance=similarity)
+    return FeedbackResponse(operator_edited_topic=edited, edit_distance=edit_score)

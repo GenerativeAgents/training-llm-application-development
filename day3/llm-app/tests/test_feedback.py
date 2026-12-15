@@ -35,7 +35,10 @@ class FeedbackTest(TestCase):
         assert req.weave_ref == f"weave:///team/demo/agent_turn/{TRACE_ID}"
         assert req.feedback_type == "wandb.agent_user_feedback"
         assert req.scorer_tags == ["operator-reviewed"]
-        assert req.scorer_ratings == {"topic_unchanged": 0.0, "body_similarity": 0.5}
+        assert req.scorer_ratings == {
+            "operator_edited_topic": 0.0,
+            "edit_distance": 0.5,
+        }
         assert req.span_trace_id == TRACE_ID
         self.weave.flush.assert_called_once()
 
@@ -43,7 +46,7 @@ class FeedbackTest(TestCase):
         response = self.api.post("/api/feedback", json=REQUEST)
         assert response.json() == {"operator_edited_topic": False, "edit_distance": 1.0}
         ratings = self.create.call_args.args[0].scorer_ratings
-        assert ratings == {"topic_unchanged": 1.0, "body_similarity": 1.0}
+        assert ratings == {"operator_edited_topic": 1.0, "edit_distance": 1.0}
 
     def test_invalid_id(self) -> None:
         for trace_id in ("invalid", "0" * 32):
