@@ -2,7 +2,7 @@ import weave
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from opentelemetry.trace import format_trace_id, get_current_span
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from rapidfuzz.distance import Levenshtein
 from weave.conversation import Message
 from weave.trace.refs import AgentTurnRef
@@ -92,7 +92,7 @@ async def generate(req: GenerateRequest) -> GenerateResponse:
 
 
 class FeedbackRequest(BaseModel):
-    trace_id: str = Field(pattern="^[0-9a-f]{32}$")
+    trace_id: str
     ai_body: str
     final_body: str
     original_topic: str

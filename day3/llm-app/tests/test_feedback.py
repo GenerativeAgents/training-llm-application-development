@@ -1,4 +1,3 @@
-from http import HTTPStatus
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
@@ -47,9 +46,3 @@ class FeedbackTest(TestCase):
         assert response.json() == {"operator_edited_topic": False, "edit_distance": 1.0}
         ratings = self.create.call_args.args[0].scorer_ratings
         assert ratings == {"operator_edited_topic": 1.0, "edit_distance": 1.0}
-
-    def test_invalid_id(self) -> None:
-        data = {**REQUEST, "trace_id": "invalid"}
-        response = self.api.post("/api/feedback", json=data)
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-        self.create.assert_not_called()
