@@ -124,7 +124,7 @@ def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
             wb_user_id=None,  # Weave 側で設定される
             feedback_type="wandb.agent_user_feedback",
             payload={},
-            scorer_tags=["operator-reviewed"],
+            scorer_tags=["implicit-feedback"],
             scorer_ratings={
                 "operator_edited_topic": topic_score,
                 "edit_distance": edit_score,

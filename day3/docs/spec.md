@@ -794,7 +794,7 @@ OpenTelemetry形式でWeaveに送り、Agents画面で以下の処理を確認�
 - **分類の正しさ**: 担当者がAIの分類結果を変更せずに承認した場合は1、修正した場合は0。頻繁に修正される場合はトピック分類ノードのプロンプトやロジックの改善余地がある。
 - **回答本文の類似度**: AIが生成した返信案と人間が最終送信した返信本文をレーベンシュタイン距離で比較する。可視化時の分かりやすさのため、編集がまったくなければ1、編集が多いほど0に近づくよう正規化する。
 
-送信時に、回答を生成した Turn（`/agent_turn/<trace_id>`）に `wandb.agent_user_feedback` を1件保存する。`operator-reviewed` タグを付け、担当者の編集から算出した次の2指標を `scorer_ratings` にまとめる。
+送信時に、回答を生成した Turn（`/agent_turn/<trace_id>`）に `wandb.agent_user_feedback` を1件保存する。`implicit-feedback` タグを付け、担当者の編集から算出した次の2指標を `scorer_ratings` にまとめる。
 
 | Weave の指標 | API レスポンスとの対応 |
 |---|---|

@@ -34,7 +34,7 @@ class FeedbackTest(TestCase):
         assert req.project_id == "team/demo"
         assert req.weave_ref == f"weave:///team/demo/agent_turn/{TRACE_ID}"
         assert req.feedback_type == "wandb.agent_user_feedback"
-        assert req.scorer_tags == ["operator-reviewed"]
+        assert req.scorer_tags == ["implicit-feedback"]
         assert req.scorer_ratings == {
             "operator_edited_topic": 0.0,
             "edit_distance": 0.5,
