@@ -1,10 +1,17 @@
+import logging
+import time
+
 import weave
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from opentelemetry.trace import format_trace_id, get_current_span
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rapidfuzz.distance import Levenshtein
 from weave.conversation import Message
+from weave.trace.refs import AgentTurnRef
+from weave.trace_server.agents.types import AgentSpanSchema
+from weave.trace_server.interface.query import Query
+from weave.trace_server.trace_server_interface import FeedbackCreateReq
 
 from app.generate.types import QualityJudgment, TopicType
 from app.generate.workflow import run_workflow
@@ -90,7 +97,7 @@ async def generate(req: GenerateRequest) -> GenerateResponse:
 
 
 class FeedbackRequest(BaseModel):
-    trace_id: str
+    trace_id: str = Field(pattern="^[0-9a-f]{32}$")
     ai_body: str
     final_body: str
     original_topic: str
@@ -102,17 +109,74 @@ class FeedbackResponse(BaseModel):
     edit_distance: float
 
 
+def get_turn_root(trace_id: str) -> AgentSpanSchema:
+    """Weave への反映を待ち、指定された Turn のルート Span を取得する。"""
+    if trace_id == "0" * 32:
+        raise HTTPException(422, "無効なトレースIDです")
+
+    parent = {"$getField": "parent_span_id"}
+    conditions = [
+        {"$eq": [{"$getField": "trace_id"}, {"$literal": trace_id}]},
+        {
+            "$or": [
+                {"$eq": [parent, {"$literal": None}]},
+                {"$eq": [parent, {"$literal": ""}]},
+            ]
+        },
+    ]
+    query = Query.model_validate({"$expr": {"$and": conditions}})
+    deadline = time.monotonic() + 15
+    while True:
+        roots: list[AgentSpanSchema] = list(
+            weave_client.get_agent_spans(query=query, limit=2, page_size=2)
+        )
+        if roots:
+            break
+        if time.monotonic() >= deadline:
+            raise HTTPException(404, "Weave に対象の Turn が見つかりません")
+        time.sleep(0.5)
+
+    root = roots[0]
+    if (
+        len(roots) != 1
+        or root.trace_id != trace_id
+        or root.parent_span_id
+        or root.operation_name != "invoke_agent"
+        or not root.agent_name
+        or not root.conversation_id
+    ):
+        raise HTTPException(409, "評価対象の Turn を特定できません")
+    return root
+
+
 @app.post("/api/feedback")
 def post_feedback(req: FeedbackRequest) -> FeedbackResponse:
-    feedback = weave_client.get_agent_turn_feedback(req.trace_id)
-
-    # operator_edited_topic: 編集なし (AI正解)=1.0、編集あり=0.0
+    root = get_turn_root(req.trace_id)
+    turn = AgentTurnRef(weave_client.entity, weave_client.project, req.trace_id)
     edited = req.original_topic != req.current_topic
-    topic_score = 0.0 if edited else 1.0
-    feedback.add("operator_edited_topic", {"value": topic_score})
+    similarity = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
 
-    # 正規化したレーベンシュタイン類似度 (1.0=完全一致、0.0=完全不一致)
-    edit_score = Levenshtein.normalized_similarity(req.final_body, req.ai_body)
-    feedback.add("edit_distance", {"value": edit_score})
-
-    return FeedbackResponse(operator_edited_topic=edited, edit_distance=edit_score)
+    # 担当者の送信操作から算出した2指標を、回答を生成した Turn にまとめて記録する。
+    feedback = weave_client.server.feedback_create(
+        FeedbackCreateReq(
+            project_id=weave_client.project_id,
+            weave_ref=turn.uri,
+            wb_user_id=None,  # Weave 側で設定される
+            feedback_type="wandb.agent_user_feedback",
+            payload={"scope": "turn", "source": "operator_send"},
+            scorer_tags=["operator-reviewed"],
+            scorer_tag_reasons={"operator-reviewed": "担当者が回答を確認して送信した"},
+            scorer_ratings={
+                "topic_unchanged": 0.0 if edited else 1.0,
+                "body_similarity": similarity,
+            },
+            span_trace_id=root.trace_id,
+            span_conversation_id=root.conversation_id or "",
+            span_agent_name=root.agent_name or "",
+            span_agent_version=root.agent_version or "",
+            span_status_code=root.status_code or "UNSET",
+        )
+    )
+    logging.getLogger("uvicorn.error").info("Weave feedback ID: %s", feedback.id)
+    weave_client.flush()
+    return FeedbackResponse(operator_edited_topic=edited, edit_distance=similarity)
