@@ -397,7 +397,7 @@ AI回答生成を行う。Next.jsの`after`から呼び出される。
 |---------|------|------|
 | GET | `/api/health` | ヘルスチェック |
 | POST | `/api/generate` | AI回答生成（トピック分類 + 回答生成 + 品質チェック） |
-| POST | `/api/feedback` | フィードバック記録（編集距離・トピック修正をWeaveに記録） |
+| POST | `/api/feedback` | フィードバック記録（本文の類似度・トピック修正をWeaveに記録） |
 
 #### GET /api/health
 
@@ -449,7 +449,7 @@ AI回答生成を行う。Next.jsの`after`から呼び出される。
 
 #### POST /api/feedback
 
-送信時にAI回答と最終回答の編集距離・トピック修正有無を算出し、`trace_id` で指定したWeaveのターンにフィードバックとして記録する。
+送信時にAI回答と最終回答の本文の類似度・トピック修正有無を算出し、`trace_id` で指定したWeaveのターンにフィードバックとして記録する。
 
 **リクエスト**
 
@@ -492,7 +492,7 @@ AI回答生成を行う。Next.jsの`after`から呼び出される。
 | final_response | object | 最終回答（件名・本文） |
 | classification_confidence | number | トピック分類の確信度（0.0〜1.0） |
 | quality_alert | boolean | 品質アラート（丁寧さNG） |
-| edit_distance | number | AI生成回答と最終送信回答の編集距離（0.0〜1.0） |
+| edit_distance | number | AI生成回答と最終送信回答の本文の類似度（1.0で完全一致） |
 | trace_id | string | OpenTelemetryのトレースID（フィードバック紐付け用） |
 | created_at | datetime | 作成日時 |
 | updated_at | datetime | 更新日時 |
@@ -789,10 +789,30 @@ OpenTelemetry形式でWeaveに送り、Agents画面で以下の処理を確認�
 | 評価指標 | 評価対象 | 評価方法 | スコア |
 |---|---|---|---|
 | 分類の正しさ | トピック分類ノードの出力「トピック」 | 人間が分類を修正したかどうか | 1（修正なし） / 0（修正あり） |
-| 回答の編集距離 | 回答生成ノードの出力「返信案」 | 人間の編集前後の文字列比較（レーベンシュタイン距離） | 0.0〜1.0 |
+| 回答本文の類似度 | 回答生成ノードの出力「返信案」 | 人間の編集前後の文字列比較（レーベンシュタイン距離） | 0.0〜1.0 |
 
 - **分類の正しさ**: 担当者がAIの分類結果を変更せずに承認した場合は1、修正した場合は0。頻繁に修正される場合はトピック分類ノードのプロンプトやロジックの改善余地がある。
-- **回答の編集距離**: AIが生成した返信案と人間が最終送信した返信本文をレーベンシュタイン距離で比較する。可視化時の分かりやすさのため、編集がまったくなければ1、編集が多いほど0に近づくよう正規化する。
+- **回答本文の類似度**: AIが生成した返信案と人間が最終送信した返信本文をレーベンシュタイン距離で比較する。可視化時の分かりやすさのため、編集がまったくなければ1、編集が多いほど0に近づくよう正規化する。
+
+送信時に、回答を生成した Turn（`/agent_turn/<trace_id>`）に `wandb.agent_user_feedback` を1件保存する。`implicit-feedback` タグを付け、担当者の編集から算出した次の2指標を `scorer_ratings` にまとめる。
+
+| Weave の指標 | API レスポンスとの対応 |
+|---|---|
+| `operator_edited_topic` | API の値が false なら 1.0、true なら 0.0 |
+| `edit_distance` | API と同じ値。本文が完全に一致すると 1.0 |
+
+回答生成時に取得した `trace_id` から直接 Turn を指定する。保存前に Weave への反映を待ったり、Turn の存在を確認したりする処理は省略している。
+
+Weave の詳細画面の Scores が 0 件でも、評価が保存されている場合がある。保存先と数値を確認するには、Weave で対象の Turn を開き、URL の `chatTrace` の値をコピーする。`llm-app/` で `uv run python` を起動して以下を実行する。
+
+```python
+from app.main import weave_client
+
+for feedback in weave_client.get_agent_turn_feedback("chatTrace の値"):
+    print(feedback.weave_ref, feedback.scorer_ratings)
+```
+
+フィードバックは送信のたびに追加される。保存結果が不明な場合は、再送する前に上記の手順で確認する。
 
 蓄積したデータはゴールデンデータとしてデータセットに追加し、リリース前評価のチューニングに還元する。
 
